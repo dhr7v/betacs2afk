@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>betacs2afk — CS2 match accept</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; touch-action: manipulation; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #0b0f14;
+    color: #e8eef5;
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    padding: 16px;
+    gap: 12px;
+  }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: 0.2px; }
+  h1 .dot { color: #58d68d; }
+  .status { font-size: 13px; color: #8fa3b8; }
+  .status.ok { color: #58d68d; }
+  .status.err { color: #ff7b72; }
+  .status.busy { color: #e3b341; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6b7f; display: inline-block; margin-right: 6px; }
+  .dot.live { background: #58d68d; }
+  .dot.busy { background: #e3b341; }
+  .panel {
+    background: #121821;
+    border: 1px solid #1f2937;
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .label { font-size: 13px; color: #8fa3b8; }
+  .value { font-size: 14px; font-variant-numeric: tabular-nums; }
+  input {
+    font: inherit; width: 100%; padding: 12px; margin: 6px 0; border-radius: 8px;
+    border: 1px solid #334155; background: #0b1220; color: #e2e8f0;
+  }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 12px;
+    padding: 16px; cursor: pointer; background: #1f6feb; color: #fff;
+  }
+  button:active { transform: scale(0.99); }
+  button:disabled { background: #1b2430; color: #5b6b7f; cursor: not-allowed; }
+  button.accept { background: #166534; font-size: 20px; padding: 22px; }
+  button.secondary { background: #1b2430; color: #c7d2de; }
+  .banner {
+    border: 2px solid #fbbf24;
+    background: rgba(251, 191, 36, 0.1);
+    border-radius: 12px;
+    padding: 12px;
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .banner.show { display: flex; }
+  .banner-text { font-size: 18px; font-weight: 700; color: #fbbf24; }
+  .hint { font-size: 12px; color: #6b7c90; }
+  .error { font-size: 13px; color: #ff7b72; }
+  .fingerprint { font-size: 12px; color: #8fa3b8; word-break: break-all; }
+  .hidden { display: none !important; }
+  #log { font-size: 12px; color: #94a3b8; }
+  #log div { padding: 2px 0; border-bottom: 1px solid #0f172a; }
+  .ok { color: #34d399; } .err { color: #fb7185; }
+  footer { margin-top: auto; font-size: 11px; color: #4d5b6b; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>betacs2afk<span class="dot">&#8203;</span></h1>
+  <span class="status" id="status"><span class="dot"></span><span id="statusText">connecting…</span></span>
+</header>
+
+<div id="pairing" class="panel hidden">
+  <div>
+    <h1 style="font-size:18px">Pair your phone<span class="dot">&#8203;</span></h1>
+    <p class="hint">Enter the pairing code shown on the PC tray (single use, 10 min).</p>
+  </div>
+  <input id="code" placeholder="Pairing code" autocapitalize="characters" spellcheck="false" autocomplete="one-time-code">
+  <input id="name" placeholder="Device name (optional)" maxlength="40">
+  <button id="enrollBtn">Enroll</button>
+  <div id="enrollMsg" class="error"></div>
+  <div id="fingerprint" class="fingerprint hidden"></div>
+</div>
+
+<div id="app" class="panel hidden">
+  <div class="row">
+    <span class="label">Event</span>
+    <span class="value" id="eventId">—</span>
+  </div>
+  <div class="row">
+    <span class="label">State</span>
+    <span class="value" id="state">—</span>
+  </div>
+  <div id="error" class="error"></div>
+
+  <div id="banner" class="banner">
+    <div class="banner-text" id="bannerText">Match accept available</div>
+    <button id="acceptBtn" class="accept">ACCEPT MATCH</button>
+    <button id="dismissBtn" class="secondary">Dismiss</button>
+  </div>
+
+  <div id="log"></div>
+</div>
+
+<footer>betacs2afk &middot; LAN only &middot; no cloud</footer>
+
+<script>
+"use strict";
+
+const BASE = ""; // same origin: the desktop app on this LAN
+const TOKEN_KEY = "betacs2afk_token";
+const FP_KEY = "betacs2afk_fingerprint";
+
+let token = localStorage.getItem(TOKEN_KEY) || "";
+let currentEventId = null;
+let audioCtx = null;
+let es = null;
+let reconnectTimer = null;
+
+const $ = (id) => document.getElementById(id);
+const pairingEl = $("pairing");
+const appEl = $("app");
+const statusDot = $("#status .dot");
+const statusText = $("#statusText");
+const eventEl = $("#eventId");
+const stateEl = $("#state");
+const errorEl = $("#error");
+const acceptBtn = $("acceptBtn");
+const dismissBtn = $("dismissBtn");
+const banner = $("banner");
+const bannerText = $("bannerText");
+const logEl = $("log");
+const enrollMsg = $("enrollMsg");
+const fpEl = $("fingerprint");
+
+function setStatus(kind, text) {
+  statusDot.className = "dot " + (kind === "ok" ? "live" : kind === "busy" ? "busy" : "");
+  statusText.textContent = text;
+}
+
+function showError(msg) {
+  errorEl.textContent = msg || "";
+}
+
+function clearError() { errorEl.textContent = ""; }
+
+function log(msg, cls) {
+  const d = document.createElement("div");
+  d.textContent = new Date().toLocaleTimeString() + "  " + msg;
+  if (cls) d.className = cls;
+  logEl.prepend(d);
+  while (logEl.children.length > 40) logEl.removeChild(logEl.lastChild);
+}
+
+function showPairing() {
+  pairingEl.classList.remove("hidden");
+  appEl.classList.add("hidden");
+  const m = location.hash.match(/#([A-Z0-9]{8})$/);
+  if (m) $("code").value = m[1];
+  const fp = localStorage.getItem(FP_KEY);
+  if (fp) {
+    fpEl.textContent = "Verify fingerprint on PC: " + fp;
+    fpEl.classList.remove("hidden");
+  }
+}
+
+function showApp() {
+  pairingEl.classList.add("hidden");
+  appEl.classList.remove("hidden");
+  loadStatus();
+  connectEvents();
+}
+
+function armAudio() {
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+  }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function beep() {
+  armAudio();
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  [0, 0.18, 0.36].forEach((off, i) => {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = "sine";
+    o.frequency.value = i === 2 ? 1200 : 880;
+    g.gain.setValueAtTime(0.0001, t + off);
+    g.gain.exponentialRampToValueAtTime(0.25, t + off + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.14);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t + off);
+    o.stop(t + off + 0.2);
+  });
+}
+
+function vibrate() { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }
+
+function notify(title, body) {
+  try {
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification(title, { body });
+    }
+  } catch (e) {}
+}
+
+async function keepAwake() {
+  if (!("wakeLock" in navigator)) return;
+  try { await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+
+const authHeaders = () => ({ "Authorization": "Bearer " + token });
+
+async function request(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(BASE + path, {
+      ...options,
+      cache: "no-store",
+      headers: { ...(options.headers || {}), ...authHeaders() },
+      signal: controller.signal,
+    });
+    const result = await response.json().catch(() => ({}));
+    return { ok: response.ok, status: response.status, json: result };
+  } finally { clearTimeout(timer); }
+}
+
+async function loadStatus() {
+  const r = await request("/api/status");
+  if (r.ok) {
+    setStatus("ok", "monitoring");
+    stateEl.textContent = r.json.alert ? "alert" : "watching";
+    eventEl.textContent = r.json.event_id || "—";
+    showError("");
+  } else if (r.status === 401) {
+    setStatus("err", "unauthorized");
+    showError("Unauthorized — re-enroll the phone.");
+    localStorage.removeItem(TOKEN_KEY);
+  } else {
+    setStatus("err", "offline");
+    showError("Cannot reach the desktop: " + (r.json.error || r.status));
+  }
+}
+
+async function enroll() {
+  const code = $("code").value.trim().replace(/\s/g, "");
+  const name = $("name").value.trim();
+  if (!code) { enrollMsg.textContent = "Enter the pairing code."; return; }
+  enrollMsg.textContent = "Enrolling…";
+  try {
+    const r = await fetch(BASE + "/api/enroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, name }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "enroll failed");
+    token = j.token;
+    localStorage.setItem(TOKEN_KEY, token);
+    if (j.fingerprint) {
+      localStorage.setItem(FP_KEY, j.fingerprint);
+      fpEl.textContent = "Fingerprint matched PC: " + j.fingerprint.slice(0, 16) + "…";
+      fpEl.classList.remove("hidden");
+    }
+    history.replaceState(null, "", location.pathname);
+    showApp();
+  } catch (e) {
+    enrollMsg.textContent = "Enroll failed: " + e.message;
+  }
+}
+
+function connectEvents() {
+  if (es) { try { es.close(); } catch (e) {} es = null; }
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  fetch(BASE + "/api/session", { headers: authHeaders() })
+    .then(async (r) => {
+      if (r.status === 401) throw new Error("unauthorized");
+      const j = await r.json();
+      return j.ticket;
+    })
+    .then((ticket) => {
+      es = new EventSource(BASE + "/api/events?t=" + encodeURIComponent(ticket));
+      es.addEventListener("alert", (e) => {
+        const j = JSON.parse(e.data);
+        currentEventId = j.event_id;
+        bannerText.textContent = "Match accept available";
+        banner.classList.add("show");
+        acceptBtn.disabled = !currentEventId;
+        beep(); vibrate();
+        notify("CS2 match", "Tap ACCEPT MATCH on your phone.");
+        log("alert fired — tap ACCEPT MATCH", "ok");
+        document.title = "\u{1F514} CS2 accept";
+        keepAwake();
+      });
+      es.addEventListener("accepted", (e) => {
+        const j = JSON.parse(e.data);
+        banner.classList.remove("show");
+        currentEventId = null;
+        document.title = "betacs2afk";
+        log("match accepted by " + (j.device || "phone"), "ok");
+      });
+      es.addEventListener("click_failed", (e) => {
+        const j = JSON.parse(e.data);
+        banner.classList.remove("show");
+        currentEventId = null;
+        document.title = "betacs2afk";
+        log("click failed: " + j.reason, "err");
+      });
+      es.addEventListener("expired", () => {
+        banner.classList.remove("show");
+        currentEventId = null;
+        document.title = "betacs2afk";
+        log("alert expired", "err");
+      });
+      es.addEventListener("acked", (e) => {
+        const j = JSON.parse(e.data);
+        banner.classList.remove("show");
+        currentEventId = null;
+        log("alert dismissed", "ok");
+      });
+      es.onerror = () => {
+        es.close(); es = null;
+        setStatus("err", "reconnecting");
+        reconnectTimer = setTimeout(connectEvents, 3000);
+      };
+    })
+    .catch((e) => {
+      log("event stream error: " + e.message, "err");
+      setStatus("err", "offline");
+      reconnectTimer = setTimeout(connectEvents, 3000);
+    });
+}
+
+async function acceptMatch() {
+  if (!currentEventId) return;
+  acceptBtn.disabled = true;
+  const r = await request("/api/accept", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_id: currentEventId }),
+  });
+  if (r.ok) {
+    banner.classList.remove("show");
+    log("accept click sent", "ok");
+  } else if (r.status === 409) {
+    banner.classList.remove("show");
+    showError(r.json.error || "The detected button is no longer available.");
+    log("stale alert — waiting for next detection", "err");
+    await loadStatus();
+  } else {
+    banner.classList.remove("show");
+    showError("accept rejected: " + (r.json.error || r.status));
+    log("accept rejected: " + r.status, "err");
+    acceptBtn.disabled = false;
+  }
+  currentEventId = null;
+}
+
+async function dismissAlert() {
+  if (!currentEventId) return;
+  await request("/api/ack", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_id: currentEventId }),
+  });
+  banner.classList.remove("show");
+  currentEventId = null;
+  log("dismissed");
+}
+
+document.addEventListener("pointerdown", armAudio, { passive: true });
+document.addEventListener("pointerdown", keepAwake, { passive: true });
+
+$("enrollBtn").addEventListener("click", enroll);
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") enroll(); });
+acceptBtn.addEventListener("click", acceptMatch);
+dismissBtn.addEventListener("click", dismissAlert);
+
+(async function init() {
+  if (token) {
+    try {
+      const r = await request("/api/status");
+      if (r.ok) { showApp(); return; }
+    } catch (e) {}
+    localStorage.removeItem(TOKEN_KEY);
+  }
+  showPairing();
+})();
+</script>
+</body>
+</html>

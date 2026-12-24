@@ -1,0 +1,54 @@
+[package]
+name = "betacs2afk"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.79"
+description = "CS2 match-accept watcher: screen detection, phone push alerts, one-click accept. Windows-only static binary."
+license = "MIT"
+
+[[bin]]
+name = "betacs2afk"
+path = "src/main.rs"
+
+[dependencies]
+# Lightweight raw Win32 bindings (single crate, no generated desktop bloat).
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Graphics_Dwm",
+] }
+# TLS 1.3, ring provider (smaller than aws-lc).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1"
+# System root certificates for optional outbound webhooks.
+rustls-native-certs = "0.8"
+# Persistent self-signed identity (generated once at first start).
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# QR code rendered in the persistent pairing balloon.
+qrcode = "0.14"
+# Config + devices + events.
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serde_json = "1"
+# Pairing codes, device tokens.
+rand = "0.8"
+# Token hashing.
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 0
