@@ -684,11 +684,17 @@ mod imp {
                 hinstance,
                 std::ptr::null(),
             );
+            if hwnd.is_null() {
+                panic!("CreateWindowExW failed: cannot create tray message window");
+            }
             handles().lock().unwrap().tray = hwnd;
             hwnd
         };
 
         let icon = create_icon();
+        if icon.is_null() {
+            panic!("create_icon failed: cannot create tray icon");
+        }
         unsafe {
             let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
             nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -699,7 +705,9 @@ mod imp {
             nid.hIcon = icon;
             let tip = wide("betacs2afk — CS2 match accept");
             nid.szTip[..tip.len().min(128)].copy_from_slice(&tip);
-            Shell_NotifyIconW(NIM_ADD, &nid);
+            if Shell_NotifyIconW(NIM_ADD, &nid) == 0 {
+                panic!("Shell_NotifyIconW(NIM_ADD) failed: tray icon not added");
+            }
         }
 
         if store_handle().lock().unwrap().devices_len() == 0 {

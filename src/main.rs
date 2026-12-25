@@ -14,6 +14,7 @@
 #![windows_subsystem = "windows"]
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::panic;
 use std::sync::Arc;
 
 mod auth;
@@ -124,7 +125,25 @@ fn cmd_run(flags: &[String]) -> Result<(), String> {
     });
 
     // Blocking UI thread: tray icon + pairing balloon. Never returns on Windows.
-    run_ui_loop(store)
+    // Catch panics here so they surface as a visible MessageBox instead of
+    // dying silently (no console with windows_subsystem = "windows").
+    let ui_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        run_ui_loop(store)
+    }));
+    match ui_result {
+        Err(err) => {
+            let msg = if let Some(s) = err.downcast_ref::<&str>() {
+                s.to_string()
+            } else if let Some(s) = err.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "betacs2afk UI thread panicked".to_string()
+            };
+            show_startup_error(&msg);
+            std::process::exit(1);
+        }
+        Ok(_) => unreachable!("run_ui_loop never returns"),
+    }
 }
 
 fn cmd_status() -> Result<(), String> {
