@@ -210,7 +210,7 @@ mod imp {
             ReleaseDC(std::ptr::null_mut() as HWND, hdc);
 
             // Mask: everything opaque.
-            let mask = CreateBitmap(size as i32, size as i32, 1, 1, std::ptr::null_mut());
+            let mask = CreateBitmap(size, size, 1, 1, std::ptr::null_mut());
             let info = ICONINFO {
                 fIcon: 1,
                 xHotspot: 0,
@@ -584,7 +584,7 @@ mod imp {
                         DT_CENTER | DT_SINGLELINE,
                     );
                 }
-                BalloonKind::Alert { .. } => {
+                BalloonKind::Alert => {
                     let title = wide("CS2 match accept available");
                     let mut r = RECT {
                         left: pad,
