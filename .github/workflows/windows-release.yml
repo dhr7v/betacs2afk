@@ -22,13 +22,13 @@ jobs:
       - name: test (host)
         run: cargo test
 
+      - name: build release (Windows target)
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
       - name: size budget (release EXE <= 4 MB)
         run: |
           $size = (Get-Item "target\x86_64-pc-windows-msvc\release\betacs2afk.exe").Length / 1MB
           if ($size -gt 4) { throw "betacs2afk.exe is $size MB, over the 4 MB budget" }
-
-      - name: build release (Windows target)
-        run: cargo build --release --target x86_64-pc-windows-msvc
 
       - name: stage artifact
         run: |
